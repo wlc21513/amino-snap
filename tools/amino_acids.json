@@ -1,0 +1,134 @@
+[
+ {
+  "id": "gly",
+  "name": "甘氨酸",
+  "english": "Glycine",
+  "smiles": "C(C(=O)O)N"
+ },
+ {
+  "id": "ala",
+  "name": "丙氨酸",
+  "english": "Alanine",
+  "smiles": "C[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "val",
+  "name": "缬氨酸",
+  "english": "Valine",
+  "smiles": "CC(C)[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "leu",
+  "name": "亮氨酸",
+  "english": "Leucine",
+  "smiles": "CC(C)C[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "ile",
+  "name": "异亮氨酸",
+  "english": "Isoleucine",
+  "smiles": "CC[C@H](C)[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "pro",
+  "name": "脯氨酸",
+  "english": "Proline",
+  "smiles": "C1C[C@H](NC1)C(=O)O"
+ },
+ {
+  "id": "ser",
+  "name": "丝氨酸",
+  "english": "Serine",
+  "smiles": "C([C@@H](C(=O)O)N)O"
+ },
+ {
+  "id": "thr",
+  "name": "苏氨酸",
+  "english": "Threonine",
+  "smiles": "C[C@H]([C@@H](C(=O)O)N)O"
+ },
+ {
+  "id": "cys",
+  "name": "半胱氨酸",
+  "english": "Cysteine",
+  "smiles": "C([C@@H](C(=O)O)N)S"
+ },
+ {
+  "id": "met",
+  "name": "甲硫氨酸",
+  "english": "Methionine",
+  "smiles": "CSCC[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "asn",
+  "name": "天冬酰胺",
+  "english": "Asparagine",
+  "smiles": "C([C@@H](C(=O)O)N)C(=O)N"
+ },
+ {
+  "id": "gln",
+  "name": "谷氨酰胺",
+  "english": "Glutamine",
+  "smiles": "C(CC(=O)N)[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "phe",
+  "name": "苯丙氨酸",
+  "english": "Phenylalanine",
+  "smiles": "C1=CC=C(C=C1)C[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "tyr",
+  "name": "酪氨酸",
+  "english": "Tyrosine",
+  "smiles": "C1=CC(=CC=C1C[C@@H](C(=O)O)N)O"
+ },
+ {
+  "id": "trp",
+  "name": "色氨酸",
+  "english": "Tryptophan",
+  "smiles": "C1=CC=C2C(=C1)C(=CN2)C[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "asp",
+  "name": "天冬氨酸",
+  "english": "Aspartic acid",
+  "smiles": "C([C@@H](C(=O)O)N)C(=O)O"
+ },
+ {
+  "id": "glu",
+  "name": "谷氨酸",
+  "english": "Glutamic acid",
+  "smiles": "C(CC(=O)O)[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "lys",
+  "name": "赖氨酸",
+  "english": "Lysine",
+  "smiles": "C(CCN)C[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "arg",
+  "name": "精氨酸",
+  "english": "Arginine",
+  "smiles": "C(C[C@@H](C(=O)O)N)CN=C(N)N"
+ },
+ {
+  "id": "his",
+  "name": "组氨酸",
+  "english": "Histidine",
+  "smiles": "C1=C(NC=N1)C[C@@H](C(=O)O)N"
+ },
+ {
+  "id": "sec",
+  "name": "硒代半胱氨酸",
+  "english": "Selenocysteine",
+  "smiles": "C([C@@H](C(=O)O)N)[SeH]"
+ },
+ {
+  "id": "pyl",
+  "name": "吡咯赖氨酸",
+  "english": "Pyrrolysine",
+  "smiles": "CC1CC=NC1C(=O)NCCCCC(C(=O)O)N"
+ }
+]
