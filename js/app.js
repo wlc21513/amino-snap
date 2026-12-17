@@ -955,7 +955,7 @@ function atlasHtml() {
         <div class="page-head-copy">
           <p class="eyebrow">AMINO ACID ATLAS · 考点档案</p>
           <h1 class="display-title">22 张档案，<em>一眼认出它。</em></h1>
-          <p class="page-lead">按中文名、英文名、缩写，或“咪唑”“含硫”这样的关键词搜索。结构图由 RDKit 按开放结构数据重绘（两性离子形式）：母链统一，<strong>青绿色高亮的部分就是 R 基团</strong>——记氨基酸，主要就是记侧链。</p>
+          <p class="page-lead">按中文名、英文名、缩写，或“咪唑”“含硫”这样的关键词搜索。结构图为教材风格自绘（两性离子形式）：母链统一，<strong>青绿色高亮的部分就是 R 基团</strong>——记氨基酸，主要就是记侧链。</p>
         </div>
         <div class="atlas-count-badge" aria-hidden="true"><strong>22</strong><span>种蛋白质<br>氨基酸</span><i>★</i></div>
       </header>
@@ -981,7 +981,7 @@ function atlasHtml() {
         </span>
       </div>
       <div class="atlas-grid" id="atlasResults">${atlasResultsHtml()}</div>
-      <p class="atlas-footnote">${icon('info')} 分类、pKa 与疏水指数取自教材表 2-1；“必需/半必需”按本教材口径。结构图由 RDKit 按项目内的 SMILES 重新生成（两性离子形式）：H₃N⁺—CH—COO⁻ 是共同母链，青绿色块标出侧链 R 基团。</p>
+      <p class="atlas-footnote">${icon('info')} 分类、pKa 与疏水指数取自教材表 2-1；“必需/半必需”按本教材口径。结构图为教材风格自绘（RDKit 仅用于计算二维几何；两性离子形式）：H₃N⁺—CH—COO⁻ 是共同母链，青绿色块标出侧链 R 基团。</p>
     </div>
   `;
 }
@@ -1103,7 +1103,7 @@ function dossierHtml(aa) {
             <button type="button" class="btn btn-primary" data-action="practice-aa" data-id="${aa.id}">${icon('target')} 单独练这个 ${icon('arrowRight')}</button>
             <button type="button" class="btn btn-soft" data-action="close-modal">收起档案</button>
           </div>
-          <p class="source-note">主要依据：杨荣武《生物化学原理》（第 4 版）第 2 章“氨基酸”，pp. 8–18。结构图由 RDKit 按项目内 SMILES 重新生成（两性离子形式），并非教材原图；青绿色块即 R 基团。pI 按教材表 2-1 的近似 pKa 计算。标有“拓展”的内容为常见考试延伸，详见 README 的来源说明。</p>
+          <p class="source-note">主要依据：杨荣武《生物化学原理》（第 4 版）第 2 章“氨基酸”，pp. 8–18。结构图为本项目按教材风格自绘的 SVG（RDKit 仅提供二维几何；两性离子形式），并非教材原图；青绿色块即 R 基团。pI 按教材表 2-1 的近似 pKa 计算。标有“拓展”的内容为常见考试延伸，详见 README 的来源说明。</p>
         </div>
       </div>
     </section>

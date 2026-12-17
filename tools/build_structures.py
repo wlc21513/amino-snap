@@ -1,231 +1,357 @@
-"""Build the open-source amino-acid structural diagrams with RDKit.
+"""Textbook-style, self-drawn structural formulas for the 22 amino acids.
 
-Inputs are the canonical SMILES already carried in the project data. The
-depictions are generated here, not taken from any textbook figure. A cyan
-highlight marks the R group; a second SVG is filtered from the same drawing
-for the R-only view.
+RDKit is used only for trustworthy 2D geometry, bond orders and atom data.
+The drawing itself is ours: a fixed zwitterionic backbone
+(COO- / H3N+-C-H), condensed CH2/CH3 labels in black ink, and one cyan block
+behind the R group.  The R-only SVG is made from the same geometry.
 
-Run from anywhere:
-    python tools/build_structures.py
-Requires rdkit (see tools/requirements.txt).
+Run from the project root:  python tools/build_structures.py
+Requires RDKit (see tools/requirements.txt).  Tested with RDKit 2026.9.3.
 """
-import json, re
+from __future__ import annotations
+
+import math
+import statistics
 from pathlib import Path
-import xml.etree.ElementTree as ET
 
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
-from rdkit.Chem.Draw import rdMolDraw2D
 
-ROOT = Path(__file__).resolve().parent.parent
-AA = json.loads((Path(__file__).with_name('amino_acids.json')).read_text(encoding='utf-8'))
-BY_ID = {a['id']: a for a in AA}
-ORDER = ['gly', 'ala', 'val', 'leu', 'ile', 'pro', 'ser', 'thr', 'cys', 'met', 'asn', 'gln', 'phe', 'tyr', 'trp', 'asp', 'glu', 'lys', 'arg', 'his', 'sec', 'pyl']
-CYAN = (0.61, 0.89, 0.83, 1.0)
+from chem_core import BY_ID, ORDER, find_backbone, r_atoms, zwitterion
 
+INK = '#173C34'
+CYAN = '#9BE3D4'
+FS = 20.0
+TARGET_BL = 52.0
+BOND = 2.6
+MARGIN = 16.0
+CA_X, CA_Y = 180.0, 104.0
+COO_Y = 42.0
 
-def find_backbone(m):
-    """Find alpha carboxyl C, alpha C and alpha N in a neutral amino acid."""
-    carboxyls = []
-    for c in m.GetAtoms():
-        if c.GetSymbol() != 'C':
-            continue
-        oxy = [n for n in c.GetNeighbors() if n.GetSymbol() == 'O']
-        if len(oxy) == 2 and len(c.GetNeighbors()) == 3:
-            carboxyls.append(c)
-    for c in carboxyls:
-        for ca in c.GetNeighbors():
-            if ca.GetSymbol() == 'C' and any(n.GetSymbol() == 'N' for n in ca.GetNeighbors()):
-                n_alpha = [n for n in ca.GetNeighbors() if n.GetSymbol() == 'N'][0]
-                return c, ca, n_alpha
-    raise ValueError('no amino-acid alpha backbone found')
+SUB = str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')
 
 
-def zwitterion(aa, smiles):
-    """Turn the neutral SMILES into the main ionic form drawn in biochem courses.
+# ---------------------------------------------------------------- label metrics
+def text_width(label: str, fs: float = FS) -> float:
+    w = 0.0
+    for ch in label:
+        if ch in '⁺⁻':
+            w += 0.36
+        elif ch in '₀₁₂₃₄₅₆₇₈₉':
+            w += 0.43
+        elif ch.isdigit():
+            w += 0.56
+        elif ch in 'CHNO':
+            w += 0.72
+        elif ch == 'S':
+            w += 0.65
+        elif ch == 'e':
+            w += 0.55
+        elif ch in 'l':
+            w += 0.24
+        elif ch in 'y':
+            w += 0.50
+        elif ch in 'P':
+            w += 0.62
+        elif ch in ' ':
+            w += 0.30
+        else:
+            w += 0.58
+    return w * fs
 
-    alpha-NH3+ / alpha-COO-; Asp/Glu side-chain COO-; Lys side-chain NH3+;
-    Arg/Pyl imine N protonated; His pyridine N protonated.  Cys/Sec/Tyr stay
-    in their neutral protonation state (as in the previous chapter-2 drawings).
+
+def dims(label: str) -> tuple[float, float]:
+    return text_width(label) + 4.0, FS * 1.04 + 4.0
+
+
+def atom_label(a) -> str | None:
+    sym = a.GetSymbol()
+    h = int(a.GetTotalNumHs())
+    q = int(a.GetFormalCharge())
+    if sym == 'C':
+        if a.IsInRing():
+            return None
+        if h == 0:
+            return 'C'
+        return 'CH' + (str(h).translate(SUB) if h > 1 else '')
+    sub = str(h).translate(SUB) if h > 1 else ''
+    if sym == 'N':
+        s = 'N' + (('H' + sub) if h else '') + ('⁺' if q > 0 else '⁻' if q < 0 else '')
+        return s
+    if sym == 'O':
+        return ('OH' if h == 1 else 'O') + ('⁻' if q < 0 else '⁺' if q > 0 else '')
+    if sym == 'S':
+        return ('SH' if h == 1 else 'S') + ('⁻' if q < 0 else '⁺' if q > 0 else '')
+    if sym == 'Se':
+        return ('SeH' if h == 1 else 'Se') + ('⁻' if q < 0 else '⁺' if q > 0 else '')
+    return sym + ('⁺' if q > 0 else '⁻' if q < 0 else '')
+
+
+# ---------------------------------------------------------------- geometry helpers
+def _rot(x, y, deg):
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    return x * c - y * s, x * s + y * c
+
+
+def _fit_side(mol, aa):
+    """Return (coords, scale, side_atoms) for non-proline side chains.
+
+    Side-chain drawing geometry comes from RDKit's 2D conformer.  We rotate the
+    side-chain centroid so that it sits under the alpha carbon, and scale bond
+    lengths to a common 38 px.  This is a new drawing, not a copy of a textbook
+    page.
     """
-    m = Chem.MolFromSmiles(smiles)
-    c, ca, n_alpha = find_backbone(m)
-    # protonate the alpha amine
-    n_alpha.SetFormalCharge(1)
-    n_alpha.SetNumExplicitHs(n_alpha.GetTotalNumHs() + 1)
-    n_alpha.SetNoImplicit(True)
-    # deprotonate the alpha carboxyl (its single-bonded O)
-    for o in c.GetNeighbors():
-        if o.GetSymbol() == 'O' and m.GetBondBetweenAtoms(c.GetIdx(), o.GetIdx()).GetBondType() == Chem.BondType.SINGLE:
-            o.SetFormalCharge(-1)
-            o.SetNumExplicitHs(0)
-            o.SetNoImplicit(True)
-    # acidic side chains
-    if aa in ('asp', 'glu'):
-        for c2 in m.GetAtoms():
-            if c2.GetIdx() == c.GetIdx() or c2.GetSymbol() != 'C':
-                continue
-            oxy = [n for n in c2.GetNeighbors() if n.GetSymbol() == 'O']
-            if len(oxy) == 2 and len(c2.GetNeighbors()) == 3:
-                for o in oxy:
-                    if m.GetBondBetweenAtoms(c2.GetIdx(), o.GetIdx()).GetBondType() == Chem.BondType.SINGLE:
-                        o.SetFormalCharge(-1)
-                        o.SetNumExplicitHs(0)
-                        o.SetNoImplicit(True)
-    # Lys epsilon amine
-    if aa == 'lys':
-        for n in m.GetAtoms():
-            if n.GetIdx() != n_alpha.GetIdx() and n.GetSymbol() == 'N' and n.GetDegree() == 1 and not any(b.GetBondType() == Chem.BondType.DOUBLE for b in n.GetBonds()):
-                n.SetFormalCharge(1)
-                n.SetNumExplicitHs(n.GetTotalNumHs() + 1)
-                n.SetNoImplicit(True)
-    # Arg guanidinium / Pyl pyrroline iminium
-    if aa in ('arg', 'pyl'):
-        for n in m.GetAtoms():
-            if n.GetIdx() != n_alpha.GetIdx() and n.GetSymbol() == 'N' and any(b.GetBondType() == Chem.BondType.DOUBLE for b in n.GetBonds()):
-                n.SetFormalCharge(1)
-                n.SetNumExplicitHs(n.GetTotalNumHs() + 1)
-                n.SetNoImplicit(True)
-    # His imidazolium: protonate the pyridine-like N (the one without H)
-    if aa == 'his':
-        for n in m.GetAtoms():
-            if n.GetIdx() != n_alpha.GetIdx() and n.GetSymbol() == 'N' and n.GetIsAromatic() and n.GetTotalNumHs() == 0:
-                n.SetFormalCharge(1)
-                n.SetNumExplicitHs(1)
-                n.SetNoImplicit(True)
-    Chem.SanitizeMol(m)
-    return m
+    conf = mol.GetConformer()
+    c, ca, n_a = find_backbone(mol)
+    ca_i = ca.GetIdx()
+    back = {c.GetIdx(), ca_i, n_a.GetIdx()} | {o.GetIdx() for o in c.GetNeighbors() if o.GetSymbol() == 'O'}
+    side = [a.GetIdx() for a in mol.GetAtoms() if a.GetIdx() not in back]
+    if not side:
+        return {}, 0.0, []
+    pts = {}
+    for a in mol.GetAtoms():
+        p = conf.GetAtomPosition(a.GetIdx())
+        pts[a.GetIdx()] = (p.x, -p.y)  # y down like SVG
+    vx = sum(pts[i][0] for i in side) / len(side) - pts[ca_i][0]
+    vy = sum(pts[i][1] for i in side) / len(side) - pts[ca_i][1]
+    rot = math.degrees(math.atan2(1.0, 0.0) - math.atan2(vy, vx))  # centroid points straight down
+    bl = [math.dist(pts[b.GetBeginAtomIdx()], pts[b.GetEndAtomIdx()]) for b in mol.GetBonds()]
+    s = TARGET_BL / statistics.median(bl)
+    out = {}
+    for i in side:
+        dx, dy = pts[i][0] - pts[ca_i][0], pts[i][1] - pts[ca_i][1]
+        rx, ry = _rot(dx, dy, rot)
+        out[i] = (CA_X + rx * s, CA_Y + ry * s)
+    return out, s, side
 
 
-def r_atoms(m, aa):
-    c, ca, n_alpha = find_backbone(m)
-    backbone = {c.GetIdx(), ca.GetIdx(), n_alpha.GetIdx()}
-    backbone |= {n.GetIdx() for n in c.GetNeighbors() if n.GetSymbol() == 'O'}
-    side = set(a.GetIdx() for a in m.GetAtoms()) - backbone
-    if aa == 'pro':
-        # Proline's side-chain ring closes through the alpha carbon, so keep the
-        # alpha carbon and ring N inside the highlighted ring region.
-        side.add(n_alpha.GetIdx())
-        side.add(ca.GetIdx())
-    return sorted(side)
+def _fit_pro(mol):
+    """Align proline so carboxyl points up, ring is below, N is on the left."""
+    conf = mol.GetConformer()
+    c, ca, n_a = find_backbone(mol)
+    def screen(i):
+        p = conf.GetAtomPosition(i); return p.x, -p.y
+    cx, cy = screen(ca.GetIdx()); tx, ty = screen(c.GetIdx())
+    vx, vy = tx - cx, ty - cy
+    rot = math.degrees(math.atan2(-1.0, 0.0) - math.atan2(vy, vx))
+    bl = [math.dist(screen(b.GetBeginAtomIdx()), screen(b.GetEndAtomIdx())) for b in mol.GetBonds()]
+    s = TARGET_BL / statistics.median(bl)
+    ring = r_atoms(mol, 'pro')  # alpha C + ring N + three ring carbons
+    out = {}
+    for i in ring:
+        x, y = screen(i)
+        rx, ry = _rot(x - cx, y - cy, rot)
+        out[i] = (rx * s, ry * s)
+    # after the rotation N should be left and ring below; mirror if not
+    if out[n_a.GetIdx()][0] > 0:
+        out = {i: (-x, y) for i, (x, y) in out.items()}
+    out = {i: (CA_X + x, CA_Y + y) for i, (x, y) in out.items()}
+    return out, s, ring
 
 
-def draw(aa, mol=None, width=360, height=252, fill=True):
-    if mol is None:
-        mol = zwitterion(aa, BY_ID[aa]['smiles'])
-    # Glycine's R group is just H.  Add the two alpha hydrogens explicitly so
-    # one can be highlighted (otherwise RDKit would draw them implicitly).
-    if aa == 'gly':
-        ca = find_backbone(mol)[1]
-        if not any(a.GetSymbol() == 'H' for a in mol.GetAtoms()):
-            mol = Chem.AddHs(mol, onlyOnAtoms=[ca.GetIdx()], addCoords=False)
+# ---------------------------------------------------------------- layout
+def plan(aa):
+    mol = zwitterion(aa, BY_ID[aa]['smiles'])
     rdDepictor.SetPreferCoordGen(True)
     rdDepictor.Compute2DCoords(mol)
-    d = rdMolDraw2D.MolDraw2DSVG(width, height)
-    o = d.drawOptions()
-    if fill:
-        # Let each molecule use the frame fully, while keeping atom-label size in
-        # a narrow readable band.  Geometry itself is generated by RDKit.
-        o.minFontSize = 15
-        o.maxFontSize = 24
-        o.padding = 0.07
+    c, ca, n_a = find_backbone(mol)
+    ca_i = ca.GetIdx()
+    kek = Chem.Mol(mol); Chem.Kekulize(kek, clearAromaticFlags=True)
+    rings = [list(r) for r in Chem.GetSymmSSSR(mol)]
+
+    atoms = {}          # key -> {'x','y','text'}
+    highlights = set()  # atom keys included in the cyan block
+    bonds = []          # dicts a,b,order,ringcenter
+
+    # fixed backbone labels (non-pro, and shared top/right-H for pro)
+    atoms['coo'] = {'x': CA_X, 'y': COO_Y, 'text': 'COO⁻'}
+    atoms['h_right'] = {'x': CA_X + 88.0, 'y': CA_Y, 'text': 'H'}
+    if aa != 'pro':
+        atoms['n_alpha'] = {'x': CA_X - 99.0, 'y': CA_Y, 'text': 'H₃N⁺'}
+        atoms['ca'] = {'x': CA_X, 'y': CA_Y, 'text': 'C'}
+        bonds.append({'a': 'n_alpha', 'b': 'ca', 'order': 1})
     else:
-        o.fixedBondLength = 40
-        o.minFontSize = 15
-        o.maxFontSize = 24
-        o.padding = 0.06
-    o.bondLineWidth = 2.8
-    o.explicitMethyl = True
-    o.additionalAtomLabelPadding = 0.08
-    o.fillHighlights = True
-    o.highlightRadius = 0.33
-    o.continuousHighlight = True
-    o.setBackgroundColour((1, 1, 1, 0))
-    o.clearBackground = False
-    if aa == 'gly':
-        res = [a.GetIdx() for a in mol.GetAtoms() if a.GetSymbol() == 'H'][:1]
+        atoms['ca'] = {'x': CA_X, 'y': CA_Y, 'text': 'C'}
+    bonds.append({'a': 'ca', 'b': 'coo', 'order': 1})
+    bonds.append({'a': 'ca', 'b': 'h_right', 'order': 1})
+
+    if aa == 'pro':
+        sidepos, s, side_idx = _fit_pro(mol)
+        for i in side_idx:
+            atoms[i] = {'x': sidepos[i][0], 'y': sidepos[i][1], 'text': atom_label(mol.GetAtomWithIdx(i))}
+            highlights.add(i)
+        # ring bonds only
+        sset = set(side_idx)
+        for b in kek.GetBonds():
+            i, j = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+            if i in sset and j in sset:
+                bonds.append({'a': i, 'b': j, 'order': int(b.GetBondTypeAsDouble()), 'ring': True})
     else:
-        res = r_atoms(mol, aa)
-    if res:
-        colors = {i: CYAN for i in res}
-        bonds = [b.GetIdx() for b in mol.GetBonds() if b.GetBeginAtomIdx() in res and b.GetEndAtomIdx() in res]
-        d.DrawMolecule(mol, highlightAtoms=res, highlightAtomColors=colors,
-                       highlightBonds=bonds, highlightBondColors={i: CYAN for i in bonds})
-    else:
-        d.DrawMolecule(mol)
-    d.FinishDrawing()
-    return d, d.GetDrawingText()
+        sidepos, s, side_idx = _fit_side(mol, aa)
+        sset = set(side_idx)
+        if aa == 'gly':
+            atoms['r_h'] = {'x': CA_X, 'y': CA_Y + 55.0, 'text': 'H'}
+            highlights.add('r_h')
+            bonds.append({'a': 'ca', 'b': 'r_h', 'order': 1})
+        else:
+            for i in side_idx:
+                atoms[i] = {'x': sidepos[i][0], 'y': sidepos[i][1], 'text': atom_label(mol.GetAtomWithIdx(i))}
+                highlights.add(i)
+            for b in kek.GetBonds():
+                i, j = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+                if i in sset and j in sset:
+                    bonds.append({'a': i, 'b': j, 'order': int(b.GetBondTypeAsDouble()), 'ring': b.IsInRing()})
+            # attach first side atom to alpha carbon
+            root = min(side_idx, key=lambda i: math.dist((sidepos[i][0], sidepos[i][1]), (CA_X, CA_Y)))
+            bonds.append({'a': 'ca', 'b': root, 'order': 1})
+            # make sure the R block does not invade the backbone C-H row
+            topmost = min(CA_Y + 24.0, min(sidepos[i][1] - dims(atoms[i]['text'])[1] / 2 for i in side_idx if atoms[i]['text']))
+            if topmost < CA_Y + 24.0:
+                dy = CA_Y + 24.0 - topmost
+                for i in side_idx:
+                    atoms[i]['y'] += dy
+
+    # resolve ring double-bond offsets toward a ring centre
+    for b in bonds:
+        if b.get('ring') and b['order'] == 2:
+            a, c2 = b['a'], b['b']
+            cand = [r for r in rings if a in r and c2 in r]
+            if cand:
+                ring = min(cand, key=len)
+                b['ringcenter'] = (sum(atoms[i]['x'] for i in ring) / len(ring),
+                                    sum(atoms[i]['y'] for i in ring) / len(ring))
+    return mol, atoms, bonds, highlights
 
 
-def _path_bounds(d):
-    """Extract coordinate pairs from an RDKit path (absolute M/L/C commands)."""
-    nums = [float(x) for x in re.findall(r'-?\d+(?:\.\d+)?', d)]
-    xs, ys = nums[0::2], nums[1::2]
-    return xs, ys
+# ---------------------------------------------------------------- svg drawing
+def _exit_dist(at, dx, dy):
+    """Distance from an atom label centre to the label's box along a unit ray."""
+    txt = at.get('text')
+    if not txt:
+        return 0.0
+    w, h = dims(txt)
+    tx = (w / 2 + 1.5) / abs(dx) if abs(dx) > 1e-7 else 1e9
+    ty = (h / 2 + 1.5) / abs(dy) if abs(dy) > 1e-7 else 1e9
+    return min(tx, ty)
 
 
-def _strip_svg(svg, keep):
-    """Remove atoms/bonds that are not part of the R group and zoom to fit.
+def _trim(p1, p2, a1, a2):
+    x1, y1 = p1; x2, y2 = p2
+    dx, dy = x2 - x1, y2 - y1
+    ln = math.hypot(dx, dy)
+    if ln < 1e-6:
+        return p1, p2
+    ux, uy = dx / ln, dy / ln
+    t1 = _exit_dist(a1, ux, uy)
+    t2 = _exit_dist(a2, -ux, -uy)
+    if t1 + t2 > ln - 2:
+        t1 = t2 = 0.0
+    return (x1 + ux * t1, y1 + uy * t1), (x2 - ux * t2, y2 - uy * t2)
 
-    RDKit writes every element with `class='atom-N'` or
-    `class='bond-N atom-A atom-B'`, so we can drop all non-R atoms precisely
-    (instead of relying on a crop that leaks half of the backbone).
-    """
-    root = ET.fromstring(svg)
-    for parent in list(root.iter()):
-        for child in list(parent):
-            cls = child.attrib.get('class', '')
-            tokens = cls.split()
-            atom_ids = [int(t[5:]) for t in tokens if t.startswith('atom-')]
-            if atom_ids and any(i not in keep for i in atom_ids):
-                parent.remove(child)
+
+def _highlight_box(atoms, highlights, pad=10.0):
     xs, ys = [], []
-    for el in root.iter():
-        cls = el.attrib.get('class', '')
-        if not cls:
-            continue
-        tag = el.tag.split('}')[-1]
-        if tag == 'ellipse':
-            cx, cy, rx, ry = (float(el.attrib[k]) for k in ('cx', 'cy', 'rx', 'ry'))
-            xs += [cx - rx, cx + rx]; ys += [cy - ry, cy + ry]
-        elif tag == 'path' and el.attrib.get('d'):
-            px, py = _path_bounds(el.attrib['d'])
-            if px:
-                xs += px; ys += py
-    if not xs:
-        raise ValueError('nothing left after R-only filtering')
-    pad = 10.0
-    x0, y0, x1, y1 = min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
-    w, h = x1 - x0, y1 - y0
-    root.set('width', '%dpx' % round(w))
-    root.set('height', '%dpx' % round(h))
-    root.set('viewBox', '%.2f %.2f %.2f %.2f' % (x0, y0, w, h))
-    ET.register_namespace('', 'http://www.w3.org/2000/svg')
-    ET.register_namespace('rdkit', 'http://www.rdkit.org/xml')
-    ET.register_namespace('xlink', 'http://www.w3.org/1999/xlink')
-    return ET.tostring(root, encoding='unicode')
+    for k in highlights:
+        at = atoms[k]
+        w, h = dims(at['text']) if at.get('text') else (7.0, 7.0)
+        xs += [at['x'] - w / 2, at['x'] + w / 2]
+        ys += [at['y'] - h / 2, at['y'] + h / 2]
+    x0, x1, y0, y1 = min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
+    return x0, y0, x1, y1
 
 
-def r_only(aa, mol, d, svg):
-    res = r_atoms(mol, aa)
-    if aa == 'gly':
-        # R = H for glycine (the graph has no side-chain heavy atom to zoom).
+def render(aa, ro_only=False):
+    mol, atoms, bonds, highlights = plan(aa)
+    hb = _highlight_box(atoms, highlights)
+    if ro_only and aa == 'gly':
         return ("<svg xmlns='http://www.w3.org/2000/svg' width='150' height='150' viewBox='0 0 150 150'>"
-                "<rect x='14' y='14' width='122' height='122' rx='20' fill='#9BE3D4'/>"
-                "<text x='75' y='93' text-anchor='middle' font-family='Arial, Helvetica, sans-serif' font-size='50' font-weight='700' fill='#173C34'>H</text></svg>")
-    return _strip_svg(svg, set(res))
+                "<rect x='14' y='14' width='122' height='122' rx='20' fill='%s'/>"
+                "<text x='75' y='93' text-anchor='middle' font-family='Arial, Helvetica, sans-serif' "
+                "font-size='50' font-weight='700' fill='%s'>H</text></svg>" % (CYAN, INK))
+    hide = set()
+    if ro_only:
+        # keep only R-group atoms/bonds; backbone labels and bonds disappear
+        hide = set(atoms) - set(highlights)
+    visible = {k: at for k, at in atoms.items() if k not in hide}
+    vb = (0.0, 0.0, 360.0, 252.0)
+    if ro_only:
+        vb = (max(0.0, hb[0] - 2), max(0.0, hb[1] - 2), hb[2] - hb[0] + 4, hb[3] - hb[1] + 4)
+    else:
+        # Crop tightly to the drawing so the formula can use the available
+        # card space; object-fit handles the final scaling.
+        xs, ys = [], []
+        for at in visible.values():
+            w, h = dims(at['text']) if at.get('text') else (7.0, 7.0)
+            xs += [at['x'] - w / 2, at['x'] + w / 2]
+            ys += [at['y'] - h / 2, at['y'] + h / 2]
+        xs += [hb[0], hb[2]]; ys += [hb[1], hb[3]]
+        pad = 9.0
+        x0, x1, y0, y1 = min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
+        vb = (x0, y0, x1 - x0, y1 - y0)
+
+    def fmt(v): return ('%.1f' % v).rstrip('0').rstrip('.')
+    out = []
+    out.append("<svg xmlns='http://www.w3.org/2000/svg' width='%spx' height='%spx' viewBox='%s %s %s %s'>" %
+               (fmt(vb[2]), fmt(vb[3]), fmt(vb[0]), fmt(vb[1]), fmt(vb[2]), fmt(vb[3])))
+    out.append("<defs><clipPath id='c'><rect x='%s' y='%s' width='%s' height='%s'/></clipPath></defs>" %
+               (fmt(vb[0]), fmt(vb[1]), fmt(vb[2]), fmt(vb[3])))
+    out.append("<g clip-path='url(#c)'>")
+    out.append("<rect x='%s' y='%s' width='%s' height='%s' rx='14' fill='%s'/>" %
+               (fmt(hb[0]), fmt(hb[1]), fmt(hb[2] - hb[0]), fmt(hb[3] - hb[1]), CYAN))
+    # bonds
+    for b in bonds:
+        ka, kb = b['a'], b['b']
+        if ka in hide or kb in hide:
+            continue
+        a1, a2 = visible[ka], visible[kb]
+        p1, p2 = _trim((a1['x'], a1['y']), (a2['x'], a2['y']), a1, a2)
+        dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+        ln = math.hypot(dx, dy)
+        if ln < 0.5:
+            continue
+        ux, uy = dx / ln, dy / ln
+        nx, ny = -uy, ux
+        if b['order'] == 1:
+            out.append("<path d='M %.2f %.2f L %.2f %.2f' stroke='%s' stroke-width='%.2f' fill='none' stroke-linecap='round'/>" % (p1[0], p1[1], p2[0], p2[1], INK, BOND))
+        elif b['order'] == 2 and b.get('ringcenter'):
+            cx, cy = b['ringcenter']; mx, my = (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2
+            if nx * (cx - mx) + ny * (cy - my) < 0:
+                nx, ny = -nx, -ny
+            off = 3.0
+            q1 = (p1[0] + ux * ln * .15 + nx * off, p1[1] + uy * ln * .15 + ny * off)
+            q2 = (p2[0] - ux * ln * .15 + nx * off, p2[1] - uy * ln * .15 + ny * off)
+            out.append("<path d='M %.2f %.2f L %.2f %.2f' stroke='%s' stroke-width='%.2f' fill='none' stroke-linecap='round'/>" % (p1[0], p1[1], p2[0], p2[1], INK, BOND))
+            out.append("<path d='M %.2f %.2f L %.2f %.2f' stroke='%s' stroke-width='%.2f' fill='none' stroke-linecap='round'/>" % (q1[0], q1[1], q2[0], q2[1], INK, BOND * .9))
+        elif b['order'] == 2:
+            off = 3.0
+            for sg in (-1, 1):
+                out.append("<path d='M %.2f %.2f L %.2f %.2f' stroke='%s' stroke-width='%.2f' fill='none' stroke-linecap='round'/>" % (p1[0] + nx * off * sg, p1[1] + ny * off * sg, p2[0] + nx * off * sg, p2[1] + ny * off * sg, INK, BOND * .9))
+        else:
+            # triple (not currently needed by the 22 amino acids, kept for completeness)
+            off = 3.2
+            out.append("<path d='M %.2f %.2f L %.2f %.2f' stroke='%s' stroke-width='%.2f' fill='none'/>" % (p1[0], p1[1], p2[0], p2[1], INK, BOND))
+            for sg in (-1, 1):
+                out.append("<path d='M %.2f %.2f L %.2f %.2f' stroke='%s' stroke-width='%.2f' fill='none' stroke-linecap='round'/>" % (p1[0] + nx * off * sg, p1[1] + ny * off * sg, p2[0] + nx * off * sg, p2[1] + ny * off * sg, INK, BOND * .9))
+    # labels last
+    for k, at in visible.items():
+        txt = at.get('text')
+        if not txt:
+            continue
+        out.append("<text x='%.2f' y='%.2f' text-anchor='middle' font-family='Arial, Helvetica, sans-serif' font-size='%.1f' font-weight='600' fill='%s'>%s</text>" % (at['x'], at['y'] + FS * 0.35, FS, INK, txt))
+    out.append('</g></svg>')
+    return ''.join(out)
 
 
 def main():
-    out_full = ROOT / 'assets' / 'structures'
-    out_r = ROOT / 'assets' / 'r-groups'
+    root = Path(__file__).resolve().parent.parent
+    out_full = root / 'assets' / 'structures'
+    out_r = root / 'assets' / 'r-groups'
     out_full.mkdir(parents=True, exist_ok=True)
     out_r.mkdir(parents=True, exist_ok=True)
     for aa in ORDER:
-        mol = zwitterion(aa, BY_ID[aa]['smiles'])
-        drawer, svg = draw(aa, mol)
-        (out_full / (aa + '.svg')).write_text(svg, encoding='utf-8')
-        (out_r / (aa + '.svg')).write_text(r_only(aa, mol, drawer, svg), encoding='utf-8')
+        (out_full / (aa + '.svg')).write_text(render(aa, False), encoding='utf-8')
+        (out_r / (aa + '.svg')).write_text(render(aa, True), encoding='utf-8')
     print('Wrote %d full structures and %d R-group views.' % (len(ORDER), len(ORDER)))
 
 

@@ -5,14 +5,14 @@
 一个为生物化学期末复习做的本地网页：用“初识 → 检索 → 反馈 → 间隔复习”的节奏，记忆氨基酸的缩写、结构、分类、性质、反应与功能。纯静态、无后端、无登录，学习记录只保存在自己的浏览器里。
 
 **在线体验**：<https://wlc21513.github.io/amino-snap/>  
-**开源许可**：[MIT](LICENSE) · 结构图为本项目用 [RDKit](https://github.com/rdkit/rdkit) 生成的开源重绘，不含教材原图。
+**开源许可**：[MIT](LICENSE) · 结构图是教材风格的自绘 SVG（[RDKit](https://github.com/rdkit/rdkit) 提供 2D 几何），不含教材原图。
 
 ![氨酸斩首页](preview/home.png)
 
 ## 开源版说明：结构图是重绘的，不是教材原图
 
 - 上一轮个人学习版曾直接裁用教材《生物化学原理》（第 4 版）图 2-2～2-6。由于教材插图有版权，**这个公开仓库不包含那些扫描裁图**，也不包含带教材原图的截图。
-- 现在的 22 张完整结构图和 22 张 R 基团特写，由 [tools/build_structures.py](tools/build_structures.py) 用 RDKit 根据 [js/data.js](js/data.js) 中的 SMILES 重新生成。线条、键角、原子标注和版面是新的；不是对教材原图的复制。
+- 现在的 22 张完整结构图和 22 张 R 基团特写，由 [tools/build_structures.py](tools/build_structures.py) 根据 [js/data.js](js/data.js) 中的 SMILES 生成：RDKit 只负责二维坐标、键级和原子数据，排版与绘制由本项目自己完成。统一的两性离子主链（`H₃N⁺—C—COO⁻`）、完整写出的 `CH₂/CH₃` 等基团、黑色键线、统一字号和整块青绿色 R 高亮——不是 RDKit 的默认彩色骨架图，也不是对教材原图的复制。
 - 仍然是两性离子形式：`H₃N⁺—C—COO⁻`，Asp/Glu 侧链羧基为 `COO⁻`，Lys/Arg/His/Pyl 侧链按主要质子化形式画出；Cys、Sec、Tyr 的侧链在此示意图中保持中性。青绿色高亮块标出 R 基团。
 - **“只看 R 基团”** 会过滤掉不属于 R 基团的原子和键，只放大侧链。Gly 的 R 基团是 H，完整图只把 α-碳上的一个 H 高亮；R 视图显示一个 `H` 色块。
 - 想自己重新生成：`python -m pip install -r tools/requirements.txt`，然后运行 `python tools/build_structures.py`。需要联网安装 RDKit；网站运行本身不需要联网。
@@ -116,11 +116,12 @@
 ├── js/data.js                  22 种氨基酸考点数据、分类、拓展笔记、速记签
 ├── js/quiz-data.js             377 道题的生成器与人工题
 ├── js/app.js                   状态、路由、学习/测验流程、错题本、统计
-├── assets/structures/*.svg     22 张 RDKit 生成的结构图（两性离子，R 高亮）
+├── assets/structures/*.svg     22 张教材风格自绘结构图（RDKit 2D 几何）
 ├── assets/r-groups/*.svg       22 张 R 基团特写（同一张图的 R 区域）
 ├── assets/fonts/               本地打包字体（Noto Sans SC / Noto Serif SC / Fraunces）
 ├── assets/licenses/            字体与 RDKit 的许可文本
-├── tools/build_structures.py   结构图生成器（RDKit）
+├── tools/build_structures.py   教材风格 SVG 排版器（自写）
+├── tools/chem_core.py          结构图生成用的化学辅助函数（两性离子等）
 ├── tools/amino_acids.json      生成器使用的 SMILES 清单
 ├── tools/requirements.txt      RDKit 依赖
 ├── preview/                    页面预览图（由开源重绘结构生成）
@@ -142,14 +143,14 @@ python tools/build_structures.py
 
 - 输入：`tools/amino_acids.json`（由 `js/data.js` 的 SMILES 导出）和生成器里的固定规则。
 - 输出：`assets/structures/*.svg` 与 `assets/r-groups/*.svg`。
-- 生成器会把氨基/羧基写成两性离子，侧链电荷按上面“开源版说明”处理；R 基团按结构图上的原子索引识别并用青绿色高亮。
-- 测试时使用 RDKit 2026.9.3；`requirements.txt` 只要求 `rdkit>=2024.3`。不同 RDKit 版本可能产生略有差异的自动排版。
+- `chem_core.py` 会把氨基/羧基写成两性离子，侧链电荷按上面“开源版说明”处理；`build_structures.py` 再从 RDKit 坐标重排成固定主链、完整写出的 CH₂/CH₃ 基团标签、黑色键线和整块 R 高亮。
+- 测试时使用 RDKit 2026.9.3；`requirements.txt` 只要求 `rdkit>=2024.3`。不同 RDKit 版本可能让二维几何略变；版面由本项目的代码决定。
 - 只修改文字、题库或样式不需要运行此脚本。
 
 ## 第三方与许可
 
 - **本项目代码、界面与原创文字**：MIT License，见 [LICENSE](LICENSE)。
-- **结构图**：由本项目用 [RDKit](https://github.com/rdkit/rdkit) 生成，按 MIT 随项目提供；RDKit 本身的 BSD 3-Clause 许可见 [assets/licenses/RDKit-LICENSE.txt](assets/licenses/RDKit-LICENSE.txt)。详细生成说明见 [CREDITS.md](CREDITS.md)。
+- **结构图**：由本项目自写的教材风格排版器生成，按 MIT 随项目提供；[RDKit](https://github.com/rdkit/rdkit) 提供 2D 几何，RDKit 本身的 BSD 3-Clause 许可见 [assets/licenses/RDKit-LICENSE.txt](assets/licenses/RDKit-LICENSE.txt)。详细生成说明见 [CREDITS.md](CREDITS.md)。
 - **字体**：Noto Sans SC、Noto Serif SC、Fraunces，SIL Open Font License 1.1；许可文本见 [assets/licenses](assets/licenses)。
 - **教材**：知识范围与教材口径参考杨荣武《生物化学原理》（第 4 版）第 2 章；仓库不收录该书的扫描页或教材原图。
 
